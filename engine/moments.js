@@ -1,0 +1,148 @@
+// Finds the strongest moments by rule: hook, feeling, voice, pace, chat. An AI reply can replace the picks.
+const FILLER = /^(?:(?:so|and|but|like|um+|uh+|well|okay|ok|yeah|right|you know|i mean|basically|honestly|look|listen)[,.]?\s+)+/i;
+const STOP = new Set("a an the and or but so if of to in on at for with from by is are was were be been being am it its it's this that these those i i'm im i've you you're he she we they them his her our your my me us as not no do does did have has had just like really very can could would should will what when where who how why there here then than about because into out up down all some any more most one get got go going know think said say says people thing things yeah okay well right gonna want don't didn't that's there's they're over also even actually make made much many every never always something".split(" "));
+const HOOKS = [
+  [/\b(nobody|no one) (tells|talks|knows|told)/i, 16, "Opens with a secret"],
+  [/\b(the truth is|the truth about|here'?s (the thing|what|why|how))/i, 14, "Opens with a promise"],
+  [/\b(biggest|worst|best|craziest|hardest|weirdest|scariest|funniest)\b/i, 11, "Uses a superlative"],
+  [/\b(never|always|stop|don'?t ever|quit)\b/i, 8, "Makes a bold claim"],
+  [/\b(secret|mistake|regret|confess|admit|embarrass\w*)\b/i, 12, "Admits something"],
+  [/\b(i was wrong|changed my life|almost (died|quit|lost)|got fired|lost everything)\b/i, 18, "High stakes"],
+  [/\b(how (do|did|to|can)|why (do|did|is|are)|what if|have you ever|did you know)\b/i, 11, "Opens with a question"],
+  [/[$£€]\s?\d|\b\d[\d,.]*\s*(k|million|thousand|percent|%|pounds|dollars|years|days|hours)?\b/i, 6, "Has a real number"],
+  [/\b(imagine|picture this|story|one day|this one time|true story)\b/i, 9, "Starts a story"]];
+const FEEL = /\b(love|hate|crazy|insane|wild|shock\w*|terrif\w*|scared|cry\w*|cried|laugh\w*|hilarious|funny|angry|amazing|unbelievable|disgust\w*|obsess\w*|wtf|omg|oh my god|heartbr\w*|proud|ashamed|ridiculous|incredible|weird|literally|swear|dead|died|fight|money|sex|famous|viral)\b/gi;
+const WEAK = /^(and|but|so|because|which|that|he|she|they|it|this|those|or|then|also)\b/i;
+const feel = t => (t.match(FEEL) || []).length, count_ = t => t.split(/\s+/).length;
+
+export function sentences(w) {
+  const out = []; let a = 0;
+  for (let i = 0; i < w.length; i++) {
+    const gap = i + 1 < w.length ? w[i + 1].s - w[i].e : 9, len = w[i].e - w[a].s;
+    if (/[.!?…]["')”’]?$/.test(w[i].w) || gap > .9 || len > 14 && (gap > .25 || w[i].w.endsWith(",")) || len > 22) { out.push({ a, b: i, s: w[a].s, e: w[i].e, before: a ? w[a - 1].e : 0, after: w[i + 1]?.s ?? 1e9, text: w.slice(a, i + 1).map(x => x.w).join(" ") }); a = i + 1; }
+  }
+  return out;
+}
+function hook(t) {
+  let n = 0; const why = [];
+  for (const [re, p, r] of HOOKS) if (re.test(t)) { n += p; why.push([p, r]); }
+  if (t.includes("?") && !why.some(x => x[1].includes("question"))) { n += 9; why.push([9, "Opens with a question"]); }
+  if (/\byou(r|'re)?\b/i.test(t)) n += 4;
+  const k = count_(t); if (k >= 4 && k <= 16) n += 4;
+  if (WEAK.test(t)) n -= 7;
+  return [Math.min(n, 34), why];
+}
+export function cleanTitle(t, limit = 58) {
+  t = t.trim().replace(/["“”]/g, "").replace(/^['‘’ ]+/, "").replace(FILLER, "").replace(/\b(um+|uh+|you know|i mean)\b,?\s*/gi, "").replace(/\s+/g, " ").replace(/^[ ,.-]+|[ ,.-]+$/g, "");
+  if (t.length > limit) {
+    const p = t.split(/(?<=[,;:?!])\s/)[0].replace(/[,;:]+$/, "");
+    t = p.length >= 18 && p.length <= limit ? p : t.slice(0, limit).replace(/\s+\S*$/, "");
+    t = t.replace(/\s+(and|or|but|the|a|an|to|of|in|on|for|with|that|is|was|my|your)$/i, "");
+  }
+  return t.charAt(0).toUpperCase() + t.slice(1);
+}
+export function keywords(t, n = 4) {
+  const c = {};
+  for (const w of t.match(/[A-Za-z][A-Za-z']{3,}/g) || []) { const k = w.toLowerCase().replace("'s", ""); if (!STOP.has(k) && !k.includes("'")) c[k] = (c[k] || 0) + 1; }
+  return Object.entries(c).sort((a, b) => b[1] - a[1] || b[0].length - a[0].length).slice(0, n).map(x => x[0]);
+}
+function titles(ss) {
+  const v = s => hook(s.text)[0] + 3 * feel(s.text) + (s === ss[0] ? 10 : 0) - (s.text.endsWith("?") ? 6 : 0), out = [];
+  for (const s of [...ss].sort((a, b) => v(b) - v(a))) {
+    if (out.length && hook(s.text)[0] < 5 && !feel(s.text)) continue;
+    const t = cleanTitle(s.text); if (t.length >= 12 && !out.some(o => o.toLowerCase() === t.toLowerCase())) out.push(t);
+    if (out.length === 4) break;
+  }
+  return out.length ? out : [cleanTitle(ss[0].text) || "Untitled clip"];
+}
+function make(ss, dur, score, why, ts, caption, tags) {
+  ts = ts?.length ? ts : titles(ss);
+  tags = (tags?.length ? tags : keywords(ss.map(s => s.text).join(" "))).map(t => String(t).replace(/[^\p{L}\p{N}_]/gu, "")).filter(Boolean);
+  return { start: +Math.max(0, Math.min(ss[0].s, Math.max(ss[0].s - .12, ss[0].before))).toFixed(2), end: +Math.min(dur, Math.max(ss.at(-1).e, Math.min(ss.at(-1).e + .35, ss.at(-1).after - .01))).toFixed(2), score: Math.round(score), why, titles: ts, title: ts[0], headline: ts[0], caption: (caption || ts[0]) + (tags.length ? "\n\n" + tags.map(t => "#" + t).join(" ") : "") };
+}
+const lap = (a, b) => Math.max(0, Math.min(a.end, b.end) - Math.max(a.start, b.start)) / Math.max(.1, Math.min(a.end - a.start, b.end - b.start));
+
+export function pick(w, dur, energy, count, lo, hi, msgs = []) {
+  const ss = sentences(w), pre = ss.map(s => hook(s.text)), fe = ss.map(s => feel(s.text)), ideal = lo + (hi - lo) * .45, c = [];
+  const heat = Array(Math.floor(dur / 5) + 2).fill(0);                       // how busy the chat was, every 5 seconds
+  for (const m of msgs) if (m.t != null) { const i = Math.floor((m.t - 4) / 5); if (i >= 0 && i < heat.length) heat[i]++; }
+  const avg = heat.reduce((a, b) => a + b, 0) / heat.length || 1;
+  for (let i = 0; i < ss.length; i++) for (let j = i; j < ss.length; j++) {
+    const len = ss[j].e - ss[i].s; if (len > hi) break; if (len < lo && !(j === ss.length - 1 && i === 0)) continue;
+    const why = [...pre[i][1]], seg = energy.slice(Math.floor(ss[i].s * 2), Math.floor(ss[j].e * 2) + 1).sort((a, b) => a - b), peak = seg[seg.length * .9 | 0] || 0, swing = peak - (seg[seg.length * .2 | 0] || 0), pace = (ss[j].b - ss[i].a + 1) / Math.max(len, 1);
+    let f = 0, inner = 0, gaps = 0, turn = 0;
+    for (let k = i; k <= j; k++) { f += 3.5 * fe[k]; if (k > i) { inner = Math.max(inner, pre[k][0]); gaps += Math.max(0, ss[k].s - ss[k - 1].e - .8); } if (k >= i + 2 && ss[k].text.endsWith("?") && count_(ss[k].text) > 4) turn++; }
+    f = Math.min(14, f);
+    let sc = 26 + pre[i][0] + f + inner * .3 + 9 * peak + 9 * swing + (pace >= 2.2 && pace <= 4 ? 6 : 0) + (/[.!]["”]?$/.test(ss[j].text) ? 5 : ss[j].text.endsWith("?") ? -10 : -3) - 6 * turn - Math.min(16, 2.2 * gaps) - 8 * Math.abs(len - ideal) / Math.max(hi - lo, 1);
+    if (f >= 7) why.push([f, "Strong emotion"]); if (swing > .55) why.push([9 * swing, "Voice lifts"]); if (pace > 3.1) why.push([5, "Fast pace"]);
+    if (msgs.length) { const h = Math.max(...heat.slice(Math.floor(ss[i].s / 5), Math.floor(ss[j].e / 5) + 1), 0) / avg; if (h > 1.8) { sc += Math.min(12, 3 * h); why.push([10, "Chat went off here"]); } }
+    c.push([sc, i, j, why]);
+  }
+  c.sort((a, b) => b[0] - a[0]); const out = [];
+  for (const [sc, i, j, why] of c) {
+    if (out.length >= count) break; if (out.some(o => lap({ start: ss[i].s, end: ss[j].e }, o) >= .08)) continue;
+    out.push(make(ss.slice(i, j + 1), dur, 42 + 55 * (1 - Math.exp(-Math.max(0, sc - 25) / 45)), why.length ? [...new Set(why.sort((a, b) => b[0] - a[0]).map(x => x[1]))].slice(0, 3) : ["Stands on its own"]));
+  }
+  return out;
+}
+export function aiPrompt(w, count, lo, hi) {
+  return `You are a senior short-form editor. You turn long videos into clips that strangers watch to the end on TikTok, Reels and YouTube Shorts.
+Below is a transcript, split into numbered lines with start times.
+
+Work through these steps in your head before you answer:
+1. Read the whole transcript. Note every story, confession, argument, joke, surprise and strong opinion.
+2. Shortlist about ${count * 2} moments. For each, find the exact line where a stranger would stop scrolling, and the exact line where it pays off. Cut warm-up and small talk from both ends.
+3. Judge them hard. Drop any that need context from elsewhere, drift, or end without a payoff. Keep the best ${count}. If fewer are truly good, return fewer.
+4. Write three titles for each, then keep improving them until they are sharp.
+
+Rules for clips: ${lo} to ${hi} seconds each. No overlaps. Start on the hook, end on the payoff.
+Rules for titles: 3 to 8 words. The speaker's own voice, the way a person talks. Open a question in the viewer's mind without giving the answer away. Specific beats general: use the real detail, number or odd word from the clip. No clickbait words such as "shocking" or "you won't believe", no hashtags, no emoji, nothing that is not in the clip.
+The transcript was made by a machine. Where a word was clearly misheard, list the correction.
+
+Reply with only JSON, best clip first, in exactly this shape:
+{"clips":[{"first_line":12,"last_line":19,"score":88,"why":["short reason","short reason"],"titles":["Best title","Second title","Third title"],"caption":"One or two sentences for the post","hashtags":["one","two","three"]}],"corrections":[{"line":14,"wrong":"additions","right":"auditions"}]}
+
+Transcript:
+${sentences(w).map((s, i) => `[${i}] (${Math.floor(s.s / 60)}:${String(Math.floor(s.s % 60)).padStart(2, "0")}) ${s.text}`).join("\n")}`;
+}
+// Swap misheard words, one word for one word, keeping punctuation. Runs before the clips are cut.
+export function correct(text, w) {
+  let list; try { list = JSON.parse(text.match(/\{[\s\S]*\}/)[0]).corrections; } catch { return 0; } if (!Array.isArray(list)) return 0;
+  const ss = sentences(w), bare = x => x.toLowerCase().replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, ""); let n = 0;
+  for (const c of list) { const s = ss[+c?.line], a = String(c?.wrong || "").trim(), b = String(c?.right || "").trim(); if (!s || !a || !b || /\s/.test(a) || /\s/.test(b) || b.length > 40) continue; for (let i = s.a; i <= s.b; i++) if (bare(w[i].w) === bare(a)) { const core = w[i].w.match(/^([^\p{L}\p{N}]*)(.*?)([^\p{L}\p{N}]*)$/u); w[i].w = core[1] + (/^\p{Lu}/u.test(core[2]) ? b[0].toUpperCase() + b.slice(1) : b) + core[3]; n++; } }
+  return n;
+}
+export function parseAi(text, w, dur, count) {
+  const m = text.match(/\{[\s\S]*\}/); if (!m) throw Error("No clip list found. Copy the whole reply, including the curly brackets.");
+  let items; try { items = JSON.parse(m[0]).clips; if (!Array.isArray(items)) throw 0; } catch { throw Error("That reply is not in the right shape. Ask the assistant to reply with only the JSON, then paste it again."); }
+  const ss = sentences(w), out = [], list = v => Array.isArray(v) ? v.map(String).map(x => x.trim()).filter(Boolean) : [];
+  for (const it of items) {
+    const a = +it?.first_line, b = +it?.last_line; if (!Number.isInteger(a) || !Number.isInteger(b) || a < 0 || a > b || b >= ss.length) continue;
+    const len = ss[b].e - ss[a].s; if (len < 5 || len > 170) continue;
+    const c = make(ss.slice(a, b + 1), dur, Math.max(1, Math.min(99, +it.score || 75)), list(it.why).slice(0, 3).map(x => x.slice(0, 60)), list(it.titles).slice(0, 4).map(x => x.slice(0, 90)), String(it.caption || "").slice(0, 400), list(it.hashtags).slice(0, 5));
+    if (out.every(o => lap(c, o) < .4)) out.push(c);
+  }
+  if (!out.length) throw Error("None of those clips fit this video. Make sure the reply came from this video’s request.");
+  return out.sort((a, b) => b.score - a.score).slice(0, count);
+}
+const hms = t => t.split(":").reduce((n, x) => n * 60 + +x, 0);
+export function parseMessages(raw) {
+  raw = raw.trim(); const out = [];
+  if (raw.startsWith("{")) {
+    try { const d = JSON.parse(raw); if (d.comments) return d.comments.map(c => ({ t: +c.content_offset_seconds, u: c.commenter?.display_name || "viewer", m: c.message.body })); } catch { }
+    for (const l of raw.split("\n")) try { const r = JSON.parse(l).replayChatItemAction; for (const a of r.actions) { const x = a.addChatItemAction.item.liveChatTextMessageRenderer, m = x.message.runs.map(q => q.text || "").join(""); if (m.trim()) out.push({ t: r.videoOffsetTimeMsec / 1000, u: x.authorName.simpleText, m }); } } catch { }
+    if (!out.length) throw Error("That chat file is not one this app can read. Twitch and YouTube chat downloads both work."); return out;
+  }
+  for (let l of raw.split("\n")) {
+    l = l.trim(); if (!l) continue;
+    let m = l.match(/^\[?(\d{1,2}(?::\d{2}){1,2})\]?[\s,;-]+(?:@?([^:]{1,30}):\s*)?(.+)$/); if (m) { out.push({ t: hms(m[1]), u: (m[2] || "viewer").trim(), m: m[3] }); continue; }
+    m = l.match(/^@([\w.\-]{1,30})[:\s]+(.+)$/) || l.match(/^([\w.\- ]{1,24}):\s+(.+)$/); out.push({ t: null, u: m ? m[1] : "viewer", m: m ? m[2] : l });
+  }
+  return out;
+}
+export function messagesFor(c, w, msgs) {
+  const live = msgs.filter(m => m.t != null && m.t >= c.start && m.t <= c.end + 3); if (live.length >= 3) return { live: live.slice(0, 200) }; if (live.length) return { card: live[0] };
+  const said = new Set(keywords(w.filter(x => x.s >= c.start && x.s < c.end).map(x => x.w).join(" "), 60)); let best = null, n = 0;
+  for (const m of msgs) if (m.t == null) { const k = keywords(m.m, 30).filter(x => said.has(x)).length; if (k > n) { n = k; best = m; } }
+  return best ? { card: best } : {};
+}
