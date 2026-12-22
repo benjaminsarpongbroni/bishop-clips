@@ -62,7 +62,8 @@ function make(ss, dur, score, why, ts, caption, tags) {
 }
 const lap = (a, b) => Math.max(0, Math.min(a.end, b.end) - Math.max(a.start, b.start)) / Math.max(.1, Math.min(a.end - a.start, b.end - b.start));
 
-export function pick(w, dur, energy, count, lo, hi, msgs = []) {
+export function pick(w, dur, energy, count, lo, hi, msgs = [], ask = "", learned = null) {
+  const want = keywords(ask, 12).map(k => k.replace(/(ing|ies|ed|es|s)$/, "")).filter(k => k.length > 2);
   const ss = sentences(w), pre = ss.map(s => hook(s.text)), fe = ss.map(s => feel(s.text)), ideal = lo + (hi - lo) * .45, c = [];
   const heat = Array(Math.floor(dur / 5) + 2).fill(0);                       // how busy the chat was, every 5 seconds
   for (const m of msgs) if (m.t != null) { const i = Math.floor((m.t - 4) / 5); if (i >= 0 && i < heat.length) heat[i]++; }
@@ -76,6 +77,8 @@ export function pick(w, dur, energy, count, lo, hi, msgs = []) {
     let sc = 26 + pre[i][0] + f + inner * .3 + 9 * peak + 9 * swing + (pace >= 2.2 && pace <= 4 ? 6 : 0) + (/[.!]["”]?$/.test(ss[j].text) ? 5 : ss[j].text.endsWith("?") ? -10 : -3) - 6 * turn - Math.min(16, 2.2 * gaps) - 8 * Math.abs(len - ideal) / Math.max(hi - lo, 1);
     if (f >= 7) why.push([f, "Strong emotion"]); if (swing > .55) why.push([9 * swing, "Voice lifts"]); if (pace > 3.1) why.push([5, "Fast pace"]);
     if (msgs.length) { const h = Math.max(...heat.slice(Math.floor(ss[i].s / 5), Math.floor(ss[j].e / 5) + 1), 0) / avg; if (h > 1.8) { sc += Math.min(12, 3 * h); why.push([10, "Chat went off here"]); } }
+    if (want.length) { const t = ss.slice(i, j + 1).map(s => s.text).join(" ").toLowerCase(), n = want.filter(k => t.includes(k)).length; if (n >= Math.max(1, Math.ceil(want.length * .6))) { sc += 10 + 6 * n; why.push([19, "What you asked for"]); } }
+    if (learned) for (const x of new Set(why.map(y => y[1]))) sc += Math.max(-8, Math.min(8, learned[x] || 0));
     c.push([sc, i, j, why]);
   }
   c.sort((a, b) => b[0] - a[0]); const out = [];
@@ -85,7 +88,7 @@ export function pick(w, dur, energy, count, lo, hi, msgs = []) {
   }
   return out;
 }
-export function aiPrompt(w, count, lo, hi) {
+export function aiPrompt(w, count, lo, hi, ask = "", proof = "") {
   return `You are a senior short-form editor. You turn long videos into clips that strangers watch to the end on TikTok, Reels and YouTube Shorts.
 Below is a transcript, split into numbered lines with start times.
 
@@ -94,7 +97,9 @@ Work through these steps in your head before you answer:
 2. Shortlist about ${count * 2} moments. For each, find the exact line where a stranger would stop scrolling, and the exact line where it pays off. Cut warm-up and small talk from both ends.
 3. Judge them hard. Drop any that need context from elsewhere, drift, or end without a payoff. Keep the best ${count}. If fewer are truly good, return fewer.
 4. Write three titles for each, then keep improving them until they are sharp.
-
+${ask.trim() ? `
+The editor asked for this above all: "${ask.trim().slice(0, 300)}". Choose moments that match it first.
+` : ""}${proof}
 Rules for clips: ${lo} to ${hi} seconds each. No overlaps. Start on the hook, end on the payoff.
 Rules for titles: 3 to 8 words. The speaker's own voice, the way a person talks. Open a question in the viewer's mind without giving the answer away. Specific beats general: use the real detail, number or odd word from the clip. No clickbait words such as "shocking" or "you won't believe", no hashtags, no emoji, nothing that is not in the clip.
 The transcript was made by a machine. Where a word was clearly misheard, list the correction.

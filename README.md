@@ -23,6 +23,7 @@ Use Chrome or Edge on a computer.
 | `engine/worker.js` | Speech to text (Whisper) and face finding (YuNet) |
 | `engine/moments.js` | Picks the moments and writes the AI brief |
 | `engine/faces.js`, `engine/render.js`, `engine/captions.js` | Follows the speaker, cuts the clip, draws the captions |
+| `book.js` | The playbook: learns from the views you type in |
 | `ai.js` | Optional automatic picks with your own AI key |
 | `buffer.js`, `relay/worker.js` | Optional one-click scheduling through your own Buffer |
 | `models/` | The speech and face models, in pieces small enough for GitHub |
