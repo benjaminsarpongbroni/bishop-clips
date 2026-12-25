@@ -1,7 +1,8 @@
+import * as Q from "./engine/moments.js";
 // The playbook: what your own audience watched. It teaches the picker, and it stays in this browser.
 const read = () => { try { return JSON.parse(localStorage.bishopBook || "[]"); } catch { return []; } }, write = b => { try { localStorage.bishopBook = JSON.stringify(b.slice(-300)); } catch { } };
 export const all = () => read().sort((a, b) => b.at - a.at);
-export function add(c) { const b = read(); if (b.some(x => x.id === c.id)) return; b.push({ id: c.id, at: Date.now(), title: c.title, headline: c.headline, why: c.why, open: c.open || "", len: Math.round(c.len || c.end - c.start), style: c.opts.style, views: null }); write(b); }
+export function add(c) { const b = read(); if (b.some(x => x.id === c.id)) return; b.push({ id: c.id, at: Date.now(), title: c.title, headline: c.headline, why: c.why, open: c.open || "", len: Math.round(c.len || Q.span(c)), style: c.opts.style, views: null }); write(b); }
 export function setViews(id, v) { const b = read(), x = b.find(y => y.id === id); if (x) { x.views = v; write(b); } }
 export const drop = id => write(read().filter(x => x.id !== id));
 const scored = () => { const r = read().filter(x => x.views > 0); if (r.length < 4) return null; const m = r.reduce((a, x) => a + Math.log(x.views), 0) / r.length; return r.map(x => ({ ...x, z: Math.log(x.views) - m })).sort((a, b) => b.z - a.z); };

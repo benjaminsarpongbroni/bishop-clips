@@ -42,7 +42,7 @@ export async function soundtrack(vid, progress) {
 // Clip sound: 48 kHz stereo, brought up to the level the apps expect, peaks held back.
 const UM = /^(um+|uh+|uhm+|erm*|er+|hmm+|mm+)$/i;
 // Sound for one clip. With "tight" on, long pauses and ums are cut out. Returns the sound and the parts that were kept.
-export async function clipSound(vid, start, dur, words, tight) {
+export async function clipSound(vid, start, dur, words, tight, first = true, last = true) {
   const bufs = []; for await (const b of new AudioBufferSink(vid.a).buffers(start, start + dur)) bufs.push(b);
   const S = .02, lv = new Float32Array(Math.ceil(dur / S));                   // loudness every 20 ms
   for (const { buffer, timestamp } of bufs) { const d = buffer.getChannelData(0), r = buffer.sampleRate, k = Math.round(r * S); for (let i = 0; i < d.length; i += k) { let v = 0; const e = Math.min(d.length, i + k); for (let j = i; j < e; j++) v += d[j] ** 2; const at = Math.floor((timestamp - start + i / r) / S); if (at >= 0 && at < lv.length) lv[at] = Math.max(lv[at], v / (e - i)); } }
@@ -57,9 +57,9 @@ export async function clipSound(vid, start, dur, words, tight) {
   let sum = 0, n = 0; for (const v of lv) if (v > top / 300) { sum += v; n++; }
   const gain = Math.min(12, .16 / Math.sqrt(sum / (n || 1) || 1e-9)), ctx = new OfflineAudioContext(2, Math.ceil(len * 48000), 48000);
   const g = ctx.createGain(), c = ctx.createDynamicsCompressor(), out = ctx.createGain(); g.gain.value = gain; c.threshold.value = -9; c.ratio.value = 14; c.attack.value = .002; c.release.value = .12; c.knee.value = 6; out.gain.value = .82;
-  out.gain.setValueAtTime(.82, Math.max(0, len - .15)); out.gain.linearRampToValueAtTime(0, len); g.connect(c).connect(out).connect(ctx.destination);
+  if (last) { out.gain.setValueAtTime(.82, Math.max(0, len - .15)); out.gain.linearRampToValueAtTime(0, len); } g.connect(c).connect(out).connect(ctx.destination);
   for (const p of parts) {
-    const f = ctx.createGain(), T = p.b - p.a; f.connect(g); f.gain.setValueAtTime(p.a ? 0 : 1, p.o); f.gain.linearRampToValueAtTime(1, p.o + .008); f.gain.setValueAtTime(1, Math.max(p.o + .008, p.o + T - .008)); f.gain.linearRampToValueAtTime(p.b < dur ? 0 : 1, p.o + T);   // tiny fades, so joins don't click
+    const f = ctx.createGain(), T = p.b - p.a; f.connect(g); f.gain.setValueAtTime(p.a || !first ? 0 : 1, p.o); f.gain.linearRampToValueAtTime(1, p.o + .008); f.gain.setValueAtTime(1, Math.max(p.o + .008, p.o + T - .008)); f.gain.linearRampToValueAtTime(p.b < dur || !last ? 0 : 1, p.o + T);   // tiny fades, so joins don't click
     for (const { buffer, timestamp } of bufs) { const at = timestamp - start, a = Math.max(p.a, at), b = Math.min(p.b, at + buffer.duration); if (b - a < 1e-4) continue; const s = ctx.createBufferSource(); s.buffer = buffer; s.connect(f); s.start(p.o + a - p.a, a - at, b - a); }
   }
   return { sound: await ctx.startRendering(), parts, len };

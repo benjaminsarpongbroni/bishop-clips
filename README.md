@@ -6,6 +6,8 @@ It runs entirely in your browser. There is nothing to install, and your video ne
 
 ![Bishop Clips](share.jpg)
 
+**Interviews:** choose *Interview* and each clip opens on the best line, then plays every question with a card and the strongest part of its answer. Reorder, trim, split or add parts in *Edit*.
+
 ## Put it online
 
 1. Open this repository's **Settings**, then **Pages**.
@@ -30,4 +32,4 @@ Use Chrome or Edge on a computer.
 
 No keys are stored in this repository. Each person's keys stay in their own browser.
 
-Built with Whisper, ONNX Runtime Web, YuNet, Mediabunny and Three.js. Fonts: Archivo, Montserrat and Anton (Open Font License).
+Built with Whisper, ONNX Runtime Web, YuNet, Mediabunny and Three.js. Fonts: Archivo, Montserrat, Anton and Instrument Serif (Open Font License).

@@ -55,10 +55,13 @@ function titles(ss) {
   }
   return out.length ? out : [cleanTitle(ss[0].text) || "Untitled clip"];
 }
+const edges = (ss, dur) => [+Math.max(0, Math.min(ss[0].s, Math.max(ss[0].s - .12, ss[0].before))).toFixed(2), +Math.min(dur, Math.max(ss.at(-1).e, Math.min(ss.at(-1).e + .35, ss.at(-1).after - .01))).toFixed(2)];
+export const span = c => c.cuts?.length ? c.cuts.reduce((n, x) => n + x.b - x.a, 0) : c.end - c.start;
+const whole = (c, cuts) => ({ ...c, cuts, start: Math.min(...cuts.map(x => x.a)), end: Math.max(...cuts.map(x => x.b)) });
 function make(ss, dur, score, why, ts, caption, tags) {
   ts = ts?.length ? ts : titles(ss);
   tags = (tags?.length ? tags : keywords(ss.map(s => s.text).join(" "))).map(t => String(t).replace(/[^\p{L}\p{N}_]/gu, "")).filter(Boolean);
-  return { start: +Math.max(0, Math.min(ss[0].s, Math.max(ss[0].s - .12, ss[0].before))).toFixed(2), end: +Math.min(dur, Math.max(ss.at(-1).e, Math.min(ss.at(-1).e + .35, ss.at(-1).after - .01))).toFixed(2), score: Math.round(score), why, titles: ts, title: ts[0], headline: ts[0], caption: (caption || ts[0]) + (tags.length ? "\n\n" + tags.map(t => "#" + t).join(" ") : "") };
+  const [start, end] = edges(ss, dur); return { start, end, score: Math.round(score), why, titles: ts, title: ts[0], headline: ts[0], caption: (caption || ts[0]) + (tags.length ? "\n\n" + tags.map(t => "#" + t).join(" ") : "") };
 }
 const lap = (a, b) => Math.max(0, Math.min(a.end, b.end) - Math.max(a.start, b.start)) / Math.max(.1, Math.min(a.end - a.start, b.end - b.start));
 
@@ -88,7 +91,35 @@ export function pick(w, dur, energy, count, lo, hi, msgs = [], ask = "", learned
   }
   return out;
 }
-export function aiPrompt(w, count, lo, hi, ask = "", proof = "") {
+// Interviews: open on the best line, then each question (with a card) and the strongest part of its answer.
+const ASK = /\b(?:what|who|why|how|when|where|which)(?:['’]s|['’]d|\s+(?:is|are|was|were|do|does|did|would|will|can|could|should|made|makes|one|two|three|five|advice|kind|words?|things?)\b)|\b(?:three|two|five|one|two) (?:words|things?) (?:to describe|(?:that )?you)|^(?:do|did|are|is|have|has|would|could|can) you\b|^(?:describe|tell me|tell us)\b/gi, LEAD = /^(?:(?:so|and|okay|ok|well|now|alright|all right|right|then|but|um|uh|yeah|lastly|also)[,.]?\s+)+/i;
+const TAG = /\b(?:you know|know what|i mean|you mean|i['’]?m saying|feel me|you see|yeah|right|isn['’]?t it|is it|didn['’]?t it|okay|ok|huh)\?["”]?$/i, SMALL = /\b(?:your name|you from|country|how old|social|instagram|tiktok|handle|find you|say it right|can i|could i|do you want me|you want to share|shopping|in a rush|got a (?:minute|second))\b/i;
+const YEP = /^(?:(?:oh|yeah|yes|yep|no|nah|ok|okay|all|right|alright|sure|mm+|uh|um|cool|nice|wow|true|fair|enough|thank|you|thanks|amazing|beautiful|exactly|respect|love|like|i|it|that|that['’]s|for|good|great|question|definitely|come|on|man|bro|sir|hey|well|done)[\s,.!?-]*)+$/i, BYE = /\b(?:thank you|thanks|appreciate (?:you|it|that)|nice to meet|take care|follow us|shout ?out|instagram|underscore|last question|next question|have for you|first question)\b/i;
+const asks = t => { t = t.replace(LEAD, ""); return count_(t) >= 2 && !TAG.test(t) && !/^(?:i|we|my|that|when i)\b/i.test(t) && t.search(ASK) >= 0 && (t.endsWith("?") || /^(?:describe|tell (?:me|us))\b|words (?:to|would you)|one thing (?:that )?you/i.test(t)); };
+export function cardText(t) {
+  t = t.trim().replace(LEAD, ""); const at = [...t.matchAll(ASK)].map(m => m.index), i = at.filter(x => t.length - x > 9).at(t.match(/words/i) ? 0 : -1); t = cleanTitle(i > 0 ? t.slice(i) : t, 64);
+  t = t.replace(/[.,!?\s]+$/, "").replace(/,\s*(?:\S+\s?){1,2}$/, "").replace(/[,\s]+(?:bro|man|sir|mate|then|again|today)$/i, ""); return t && t + "?";
+}
+export function interview(w, dur, energy, count, lo, hi, ask = "") {
+  const ss = sentences(w), isQ = ss.map(s => asks(s.text));
+  const want = keywords(ask, 12), blocks = []; let q = null;
+  ss.forEach((s, i) => { if (isQ[i]) { if (SMALL.test(s.text)) q = null; else if (q && !q.a.length) q.q = i; else blocks.push(q = { q: i, a: [] }); } else if (q && BYE.test(s.text)) { if (q.a.length) q = null; } else if (q && !YEP.test(s.text) && !TAG.test(s.text)) q.a.push(i); });
+  const val = i => { const s = ss[i], seg = energy.slice(Math.floor(s.s * 2), Math.floor(s.e * 2) + 1), t = s.text.toLowerCase(); return hook(s.text)[0] + 3 * feel(s.text) + 5 * Math.max(0, ...seg) + (/[.!]$/.test(s.text) ? 3 : 0) + (want.some(k => t.includes(k)) ? 12 : 0) - (count_(s.text) < 5 ? 9 : 0) + (/\b(?:i|i['’]m|my|you|your|life|never|always|just)\b/i.test(s.text) ? 5 : 0); };
+  const good = blocks.filter(b => b.a.reduce((n, i) => n + count_(ss[i].text), 0) >= 2); if (!good.length) throw Error("I couldn’t hear any questions in this video. Choose One moment instead.");
+  const cap = Math.max(7, hi / 4), groups = []; let g = null;
+  for (const b of good) {                                      // the best run of the answer that fits
+    let best = null; for (let i = 0; i < b.a.length; i++) { let t = 0, v = 0; for (let j = i; j < b.a.length; j++) { t += ss[b.a[j]].e - ss[b.a[j]].s; if (t > cap && j > i) break; v += Math.max(.5, val(b.a[j])) + (i ? 0 : /\bwords\b/i.test(ss[b.q].text) ? 30 / (j - i + 1) : 4 / (j - i + 1)); if (!best || v > best.v) best = { v, t, run: b.a.slice(i, j + 1) }; } }
+    const len = best.t + Math.min(7, ss[b.q].e - ss[b.q].s), x = { ...best, q: b.q, len }; if (!g || g.len + len > hi - 5) groups.push(g = { len: 0, v: 0, b: [] }); g.b.push(x); g.len += len; g.v += best.v;
+  }
+  const out = groups.filter(g => g.len >= Math.min(lo, 10) || groups.length === 1).map(g => {
+    const all = g.b.flatMap(b => b.run), open = all.filter(i => { const d = ss[i].e - ss[i].s; return d > 1 && d < 7.5 && !ss[i].text.endsWith("?"); }).sort((a, b) => val(b) - val(a))[0], part = (ix, card = "") => { const [a, b] = edges(ix.map(i => ss[i]), dur); return { a, b, card }; }, cuts = [];
+    if (open != null && g.b.length > 1 | open !== g.b[0].run[0]) cuts.push(part([open]));
+    for (const b of g.b) { const q = cardText(ss[b.q].text); cuts.push(part([b.q], cuts.some(x => x.card === q) ? "" : q)); let run = []; for (const i of b.run) { if (run.length && i !== run.at(-1) + 1) { cuts.push(part(run)); run = []; } run.push(i); } cuts.push(part(run)); }
+    const top = open ?? all[0], c = make([ss[top], ...all.filter(i => i !== top).map(i => ss[i])], dur, 45 + 50 * (1 - Math.exp(-g.v / g.b.length / 30)) , [...new Set([...hook(ss[top].text)[1].sort((a, b) => b[0] - a[0]).map(x => x[1]), `${g.b.length} question${g.b.length > 1 ? "s" : ""}`])].slice(0, 3));
+    return whole(c, cuts); });
+  return out.sort((a, b) => b.score - a.score).slice(0, count);
+}
+export function aiPrompt(w, count, lo, hi, ask = "", proof = "", talk = false) {
   return `You are a senior short-form editor. You turn long videos into clips that strangers watch to the end on TikTok, Reels and YouTube Shorts.
 Below is a transcript, split into numbered lines with start times.
 
@@ -100,12 +131,17 @@ Work through these steps in your head before you answer:
 ${ask.trim() ? `
 The editor asked for this above all: "${ask.trim().slice(0, 300)}". Choose moments that match it first.
 ` : ""}${proof}
-Rules for clips: ${lo} to ${hi} seconds each. No overlaps. Start on the hook, end on the payoff.
+${talk ? `This is an interview. Build each clip from several parts, played in the order you list them:
+- The first part is a cold open: the guest's single strongest line, 1 to 7 seconds, with no card.
+- Then, for each question worth keeping, one part for the question with a "card", and one or more parts for the best of the answer. Skip the rest of the answer.
+- A card is the question in 2 to 7 plain words, such as "What are you grateful for?". Answers have no card.
+- Keep one guest per clip. Never cut an answer so that it says something the guest did not mean.
+Rules for clips: all the parts together come to ${lo} to ${hi} seconds. End on a strong line.` : `Rules for clips: ${lo} to ${hi} seconds each. No overlaps. Start on the hook, end on the payoff.`}
 Rules for titles: 3 to 8 words. The speaker's own voice, the way a person talks. Open a question in the viewer's mind without giving the answer away. Specific beats general: use the real detail, number or odd word from the clip. No clickbait words such as "shocking" or "you won't believe", no hashtags, no emoji, nothing that is not in the clip.
 The transcript was made by a machine. Where a word was clearly misheard, list the correction.
 
 Reply with only JSON, best clip first, in exactly this shape:
-{"clips":[{"first_line":12,"last_line":19,"score":88,"why":["short reason","short reason"],"titles":["Best title","Second title","Third title"],"caption":"One or two sentences for the post","hashtags":["one","two","three"]}],"corrections":[{"line":14,"wrong":"additions","right":"auditions"}]}
+{"clips":[{${talk ? `"parts":[{"first_line":19,"last_line":19},{"first_line":12,"last_line":12,"card":"What are you grateful for?"},{"first_line":13,"last_line":15}]` : `"first_line":12,"last_line":19`},"score":88,"why":["short reason","short reason"],"titles":["Best title","Second title","Third title"],"caption":"One or two sentences for the post","hashtags":["one","two","three"]}],"corrections":[{"line":14,"wrong":"additions","right":"auditions"}]}
 
 Transcript:
 ${sentences(w).map((s, i) => `[${i}] (${Math.floor(s.s / 60)}:${String(Math.floor(s.s % 60)).padStart(2, "0")}) ${s.text}`).join("\n")}`;
@@ -122,10 +158,15 @@ export function parseAi(text, w, dur, count) {
   let items; try { items = JSON.parse(m[0]).clips; if (!Array.isArray(items)) throw 0; } catch { throw Error("That reply is not in the right shape. Ask the assistant to reply with only the JSON, then paste it again."); }
   const ss = sentences(w), out = [], list = v => Array.isArray(v) ? v.map(String).map(x => x.trim()).filter(Boolean) : [];
   for (const it of items) {
+    if (Array.isArray(it?.parts) && it.parts.length) {
+      const ps = it.parts.slice(0, 40).filter(p => Number.isInteger(+p?.first_line) && Number.isInteger(+p?.last_line) && +p.first_line >= 0 && +p.first_line <= +p.last_line && +p.last_line < ss.length); if (!ps.length) continue;
+      const cuts = ps.map(p => { const [a, b] = edges(ss.slice(+p.first_line, +p.last_line + 1), dur); return { a, b, card: String(p.card || "").trim().slice(0, 70) }; }), len = cuts.reduce((n, c) => n + c.b - c.a, 0); if (len < 5 || len > 170) continue;
+      out.push(whole(make(ps.flatMap(p => ss.slice(+p.first_line, +p.last_line + 1)), dur, Math.max(1, Math.min(99, +it.score || 75)), list(it.why).slice(0, 3).map(x => x.slice(0, 60)), list(it.titles).slice(0, 4).map(x => x.slice(0, 90)), String(it.caption || "").slice(0, 400), list(it.hashtags).slice(0, 5)), cuts)); continue;
+    }
     const a = +it?.first_line, b = +it?.last_line; if (!Number.isInteger(a) || !Number.isInteger(b) || a < 0 || a > b || b >= ss.length) continue;
     const len = ss[b].e - ss[a].s; if (len < 5 || len > 170) continue;
     const c = make(ss.slice(a, b + 1), dur, Math.max(1, Math.min(99, +it.score || 75)), list(it.why).slice(0, 3).map(x => x.slice(0, 60)), list(it.titles).slice(0, 4).map(x => x.slice(0, 90)), String(it.caption || "").slice(0, 400), list(it.hashtags).slice(0, 5));
-    if (out.every(o => lap(c, o) < .4)) out.push(c);
+    if (out.every(o => o.cuts || lap(c, o) < .4)) out.push(c);
   }
   if (!out.length) throw Error("None of those clips fit this video. Make sure the reply came from this video’s request.");
   return out.sort((a, b) => b.score - a.score).slice(0, count);

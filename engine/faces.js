@@ -8,7 +8,7 @@ function patch(g, cx, cy, w, h) {
   return out;
 }
 const diff = (a, b) => { let s = 0; for (let i = 0; i < 384; i++) s += Math.abs(a[i] - b[i]); return s / 384; };
-export async function analyse(vid, start, dur, detect) {
+export async function analyse(vid, start, dur, detect, near = false) {
   const k = 640 / Math.max(vid.width, vid.height), w = Math.round(vid.width * k), h = Math.round(vid.height * k), cv = new OffscreenCanvas(640, 640), cx = cv.getContext("2d", { willReadFrequently: true });
   const tracks = [], cuts = [0]; let prev = null, n = 0;
   for await (const f of sink(vid, h).canvasesAtTimestamps(steps(start, start + dur, RATE))) {
@@ -24,7 +24,8 @@ export async function analyse(vid, start, dur, detect) {
       t.act.push(t.m ? Math.max(0, diff(m, t.m) - .7 * diff(e, t.e)) : 0); t.m = m; t.e = e; t.i.push(i); t.cx.push(c.cx / w); t.cy.push(c.cy / h); t.fh.push(c.h / h);
     }
   }
-  const score = tracks.map(t => { const s = new Float32Array(n); if (t.i.length < 3) return s; const a = new Float32Array(n), seen = new Uint8Array(n), size = Math.sqrt(t.fh.reduce((x, y) => x + y, 0) / t.fh.length); t.i.forEach((i, j) => { a[i] = t.act[j]; seen[i] = 1; }); for (let i = 0; i < n; i++) { let v = 0, c = 0, near = 0; for (let j = Math.max(0, i - 3); j <= Math.min(n - 1, i + 3); j++) { v += a[j]; c += seen[j]; if (Math.abs(j - i) < 3) near += seen[j]; } s[i] = near ? (v / Math.max(c, 1) + .6) * size : 0; } return s; });
+  const big = near ? .55 * Math.max(0, ...tracks.filter(t => t.i.length >= 5).map(t => med(t.fh))) : 0;   // in an interview, ignore people walking past behind
+  const score = tracks.map(t => { const s = new Float32Array(n); if (t.i.length < 3 || med(t.fh) < big) return s; const a = new Float32Array(n), seen = new Uint8Array(n), size = Math.sqrt(t.fh.reduce((x, y) => x + y, 0) / t.fh.length); t.i.forEach((i, j) => { a[i] = t.act[j]; seen[i] = 1; }); for (let i = 0; i < n; i++) { let v = 0, c = 0, near = 0; for (let j = Math.max(0, i - 3); j <= Math.min(n - 1, i + 3); j++) { v += a[j]; c += seen[j]; if (Math.abs(j - i) < 3) near += seen[j]; } s[i] = near ? (v / Math.max(c, 1) + .6) * size : 0; } return s; });
   const shots = [], bounds = [...new Set(cuts), n];
   for (let z = 0; z + 1 < bounds.length; z++) {
     const a = bounds[z], b = bounds[z + 1]; let cur = null, since = 0, begin = a; if (b <= a) continue;
@@ -44,6 +45,13 @@ export function camera(an, fps, total) {
       const so = [...v].sort((x, y) => x - y); if (so[so.length * .95 | 0] - so[so.length * .05 | 0] < hold) return v.fill(med(v)); const r = Math.round(fps * .7); let p = v; for (let pass = 0; pass < 2; pass++) { const c = [0]; for (const x of p) c.push(c.at(-1) + x); const L = p.length; p = p.map((_, i) => { const l = Math.min(r, i, L - 1 - i); return (c[i + l + 1] - c[i - l]) / (2 * l + 1); }); } return p; };
     const X = path("cx", .035), Y = path("cy", .05); for (let i = a; i < b; i++) out[i] = [X[i - a], Y[i - a], fh]; });
   return out;
+}
+// Keep to the person on the left or right, whoever is talking.
+export function side(an, who) {
+  const two = twoPeople(an); if (!two) return an; const x = two[who === "L" ? 0 : 1][0], o = two[who === "L" ? 1 : 0][0], t = { i: [], cx: [], cy: [], fh: [] };
+  const pts = an.tracks.flatMap(k => Math.abs(med(k.cx) - x) < Math.abs(med(k.cx) - o) && Math.abs(med(k.cx) - x) < .15 ? k.i.map((i, j) => [i, k.cx[j], k.cy[j], k.fh[j]]) : []).sort((a, b) => a[0] - b[0]);
+  for (const p of pts) if (p[0] !== t.i.at(-1)) { t.i.push(p[0]); t.cx.push(p[1]); t.cy.push(p[2]); t.fh.push(p[3]); }
+  return t.i.length ? { ...an, tracks: [t], shots: [{ a: 0, b: an.n / RATE, t: 0 }] } : an;
 }
 export function twoPeople(an) {
   const ts = an.tracks.filter(t => t.i.length >= 6).sort((a, b) => b.i.length - a.i.length);
